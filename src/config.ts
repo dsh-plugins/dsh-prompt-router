@@ -1,7 +1,7 @@
 /**
  * 插件配置的默认值、宿主路径推导与解析。
  *
- * 配置由 dsh-loader 的 config-api 持久化到 `<profile>/config/dsh-prompt-router/
+ * 配置由 @dsh-plugin/dsh-config-api 持久化到 `<profile>/config/dsh-prompt-router/
  * config.json`；这里只负责把界面值规范化为运行时配置，并推导默认的模式目录与
  * 状态目录。默认路径的推导规则（DSH_HOME + profile）在 docs/CONFIG.md 中说明，
  * 任何一条都可以在设置页覆盖。

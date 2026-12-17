@@ -8,8 +8,7 @@
  * @module dsh-prompt-router
  */
 
-import type { CordisContext, HostAPI } from '@dsh-plugin/dsh-loader';
-import { defineConfig } from '@dsh-plugin/dsh-loader/config';
+import { defineConfig, registerPluginConfig } from '@dsh-plugin/dsh-config-api/host';
 import { installAgentRouter, type AgentRouterHandle, type RoutedAgent } from './apply.js';
 import {
   CONFIG_ID,
@@ -50,7 +49,7 @@ export { registerDiagnostics } from './diag.js';
 export const name = '@dsh-plugin/dsh-prompt-router';
 
 /** 依赖的宿主服务。 */
-export const inject = ['dshLoader', 'agents'];
+export const inject = ['agents'];
 
 /** 宿主 Agent 注册表的最小接口。 */
 interface AgentsService {
@@ -59,9 +58,13 @@ interface AgentsService {
 }
 
 /** 带宿主服务的 Cordis 上下文。 */
-type PluginContext = CordisContext & {
-  dshLoader: HostAPI;
+type PluginContext = {
   agents?: AgentsService;
+  get?(name: string): unknown;
+  inject?(names: string[], callback: (scope: PluginContext) => unknown): unknown;
+  on?(event: string, listener: (...args: never[]) => unknown): () => void;
+  effect(fn: () => void | (() => void), label?: string): unknown;
+  logger?: { info?(...args: unknown[]): void; warn?(...args: unknown[]): void; error?(...args: unknown[]): void };
 };
 
 /**
@@ -70,9 +73,8 @@ type PluginContext = CordisContext & {
  * @param ctx - 宿主上下文。
  */
 export async function apply(ctx: PluginContext): Promise<void> {
-  const loader = ctx.dshLoader;
   const hostPaths = deriveHostPaths();
-  const handle = await loader.config.register<RouterSettings>(ctx, defineConfig({
+  const handle = await registerPluginConfig<RouterSettings>(ctx, defineConfig({
     id: CONFIG_ID,
     packageName: name,
     title: '提示词路由',
@@ -173,6 +175,7 @@ export async function apply(ctx: PluginContext): Promise<void> {
   };
 
   let diagnostics: (() => void) | undefined;
+  let webScope: PluginContext | undefined;
   const reconcileDiagnostics = (): void => {
     if (!state.current.diagnostics) {
       diagnostics?.();
@@ -180,8 +183,10 @@ export async function apply(ctx: PluginContext): Promise<void> {
       return;
     }
     if (diagnostics !== undefined) return;
+    const targetCtx = webScope ?? (ctx.get?.('webServer') !== undefined ? ctx : undefined);
+    if (targetCtx === undefined) return;
     try {
-      diagnostics = registerDiagnostics(ctx, loader, {
+      diagnostics = registerDiagnostics(targetCtx, {
         state,
         session: sessionId => routers.get(sessionId),
         refresh: sessionId => {
@@ -197,6 +202,21 @@ export async function apply(ctx: PluginContext): Promise<void> {
       ctx.logger?.warn?.(`dsh-prompt-router: 诊断接口未注册：${error instanceof Error ? error.message : String(error)}`);
     }
   };
+  ctx.inject?.(['webServer'], (scope) => {
+    webScope = scope;
+    reconcileDiagnostics();
+    scope.effect(() => () => {
+      if (webScope === scope) {
+        webScope = undefined;
+        diagnostics?.();
+        diagnostics = undefined;
+      }
+    }, 'dsh-prompt-router:web-scope');
+  });
+  ctx.effect(() => () => {
+    diagnostics?.();
+    diagnostics = undefined;
+  }, 'dsh-prompt-router:diagnostics-cleanup');
 
   const agents = ctx.agents;
   if (agents === undefined) {

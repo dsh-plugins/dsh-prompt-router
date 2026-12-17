@@ -261,16 +261,31 @@ describe('registerDiagnostics', () => {
     };
   }
 
-  /** 假 loader。 */
-  function loader(allow = true) {
+  /** 假宿主上下文。 */
+  function hostCtx(allow = true) {
     const routes = [];
+    const disposers = [];
     return {
       routes,
-      services: { get: () => ({ authorizeIndex: () => allow }) },
-      web: {
-        register(prefix, handler) {
-          routes.push({ prefix, handler });
-          return () => routes.splice(routes.indexOf({ prefix, handler }), 1);
+      disposers,
+      ctx: {
+        effect: fn => disposers.push(fn()),
+        get(name) {
+          if (name === 'webServer') {
+            return {
+              register(route) {
+                routes.push(route);
+                return () => {
+                  const index = routes.indexOf(route);
+                  if (index >= 0) routes.splice(index, 1);
+                };
+              },
+            };
+          }
+          if (name === 'connection') {
+            return { authorizeIndex: () => allow };
+          }
+          return undefined;
         },
       },
     };
@@ -281,16 +296,16 @@ describe('registerDiagnostics', () => {
     await mkdir(join(cwd, '.git'), { recursive: true });
     const events = { cwd, tools: [] };
     const state = await createState(events);
-    const fake = loader();
-    const disposers = [];
-    const ctx = { effect: fn => disposers.push(fn()) };
-    const dispose = registerDiagnostics(ctx, fake, {
+    const fake = hostCtx();
+    const dispose = registerDiagnostics(fake.ctx, {
       state,
       session: () => undefined,
       refresh: () => {},
     });
     assert.equal(fake.routes.length, 1);
-    assert.equal(fake.routes[0].prefix, '/_dsh/prompt-router');
+    assert.equal(fake.routes[0].kind, 'prefix');
+    assert.equal(fake.routes[0].path, '/_dsh/prompt-router');
+    assert.equal(fake.routes[0].auth, 'required');
 
     const health = response();
     await fake.routes[0].handler(request('GET', '/_dsh/prompt-router/health'), health);
@@ -308,7 +323,8 @@ describe('registerDiagnostics', () => {
     assert.equal(missing.state.status, 404);
 
     dispose();
-    assert.equal(disposers.length, 1);
+    assert.equal(fake.disposers.length, 1);
+    assert.equal(fake.routes.length, 0);
     state.dispose();
   });
 
@@ -317,19 +333,19 @@ describe('registerDiagnostics', () => {
     await mkdir(join(cwd, '.git'), { recursive: true });
     const events = { cwd, tools: [] };
     const state = await createState(events);
-    const fake = loader(false);
-    registerDiagnostics({ effect: () => {} }, fake, { state, session: () => undefined, refresh: () => {} });
+    const fake = hostCtx(false);
+    registerDiagnostics(fake.ctx, { state, session: () => undefined, refresh: () => {} });
     const blocked = response();
     await fake.routes[0].handler(request('GET', '/_dsh/prompt-router/health'), blocked);
     assert.equal(blocked.state.body, '');
     state.dispose();
 
-    const allowedFake = loader(true);
+    const allowedFake = hostCtx(true);
     const cwd2 = join(root, 'diag-c');
     await mkdir(join(cwd2, '.git'), { recursive: true });
     const events2 = { cwd: cwd2, tools: [] };
     const state2 = await createState(events2);
-    registerDiagnostics({ effect: () => {} }, allowedFake, { state: state2, session: () => undefined, refresh: () => {} });
+    registerDiagnostics(allowedFake.ctx, { state: state2, session: () => undefined, refresh: () => {} });
     const crossSite = response();
     await allowedFake.routes[0].handler(
       request('GET', '/_dsh/prompt-router/health', undefined, { origin: 'https://evil.example', host: 'localhost:1' }),
@@ -344,9 +360,9 @@ describe('registerDiagnostics', () => {
     await mkdir(join(cwd, '.git'), { recursive: true });
     const events = { cwd, tools: [] };
     const state = await createState(events);
-    const fake = loader();
+    const fake = hostCtx();
     const refreshed = [];
-    registerDiagnostics({ effect: () => {} }, fake, {
+    registerDiagnostics(fake.ctx, {
       state,
       session: () => undefined,
       refresh: sessionId => refreshed.push(sessionId),

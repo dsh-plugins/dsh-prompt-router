@@ -16,18 +16,17 @@
     "registry": "https://registry.npmjs.org/"
   },
   "exports": {
-    "./loader-check": "./loader-check.mjs",
     ".": {
       "types": "./lib/index.d.ts",
       "default": "./lib/index.js"
     },
+    "./client": "./lib/client.js",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./cordis.patch.yml": "./cordis.patch.yml"
   },
   "files": [
-    "loader-check.mjs",
     "lib",
     "locale",
     "cordis.patch.yml",
@@ -38,7 +37,7 @@
   ],
   "scripts": {
     "clean": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('lib', { recursive: true, force: true });\"",
-    "build": "npm run clean && tsc -p tsconfig.json",
+    "build": "npm run clean && tsc -p tsconfig.json && tsdown --config tsdown.client.config.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test tests/*.test.mjs",
     "prepack": "npm run build"
@@ -46,18 +45,25 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": ["@deepseek-ai/dsh-client-ui-plugin-manager"]
     }
   },
   "engines": {
-    "node": ">=24.9.0",
-    "dsh": ">=0.2.2-alpha.1"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "^0.3.0-rc.3"
   },
-  "peerDependencies": {
-    "@dsh-plugin/dsh-loader": "^2.0.0-dev.43494735845"
+  "dependencies": {
+    "@dsh-plugin/dsh-config-api": "^0.1.1"
   },
   "devDependencies": {
-    "@dsh-plugin/dsh-loader": "2.0.0-dev.43494735845",
     "@types/node": "^24.13.3",
+    "@types/react": "^19.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tsdown": "^0.22.2",
     "typescript": "^5.9.3"
   },
   "keywords": [

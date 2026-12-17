@@ -5,3 +5,4 @@
 packages: []
 minimumReleaseAgeExclude:
   - '@dsh-plugin/dsh-loader@2.0.0-dev.43494735845'
+  - '@dsh-plugin/dsh-config-api@0.1.1'

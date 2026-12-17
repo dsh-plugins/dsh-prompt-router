@@ -16,7 +16,7 @@
  * @module dsh-prompt-router/diag
  */
 
-import type { HostAPI } from '@dsh-plugin/dsh-loader';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ROUTE_PREFIX } from './config.js';
 import { modeSnapshot } from './schema.js';
 import type { RouterState } from './state.js';
@@ -48,6 +48,35 @@ interface ResponseLike {
   end(body?: string): void;
 }
 
+interface BrowserPeerLike {
+  principal?: { kind?: string };
+  signal?: AbortSignal;
+}
+
+interface WebServerService {
+  register(route: {
+    kind: 'exact' | 'prefix';
+    path: string;
+    auth?: 'required' | 'anonymous' | 'deny';
+    handler: (
+      request: IncomingMessage,
+      response: ServerResponse,
+      peer?: BrowserPeerLike,
+    ) => void | Promise<void>;
+  }): () => void;
+}
+
+interface ConnectionService {
+  admit?(request: RequestLike): { peer: BrowserPeerLike } | { rejection: 401 | 403 };
+  authorizeIndex?(request: RequestLike, response: ResponseLike): boolean;
+}
+
+/** 注册诊断路由所需的最小宿主上下文。 */
+export interface DiagnosticsContext {
+  get?(name: string): unknown;
+  effect(fn: () => void | (() => void), label?: string): unknown;
+}
+
 /** 写出 JSON 响应。 */
 function json(response: ResponseLike, status: number, value: unknown): void {
   const body = JSON.stringify(value);
@@ -74,15 +103,38 @@ async function readBody(request: RequestLike): Promise<unknown> {
 }
 
 /** 是否允许该请求访问诊断路由。 */
-function authorize(loader: HostAPI, request: RequestLike, response: ResponseLike): boolean {
-  const connection = loader.services.get('connection') as
-    | { authorizeIndex?(req: unknown, res: unknown): boolean }
-    | undefined;
-  if (connection?.authorizeIndex === undefined) {
-    json(response, 503, { ok: false, error: '宿主鉴权服务不可用' });
+function authorize(
+  ctx: DiagnosticsContext,
+  request: RequestLike,
+  response: ResponseLike,
+  peer?: BrowserPeerLike,
+): boolean {
+  let resolvedPeer = peer;
+  if (resolvedPeer === undefined) {
+    const connection = ctx.get?.('connection') as ConnectionService | undefined;
+    if (typeof connection?.admit === 'function') {
+      const admission = connection.admit(request);
+      if ('rejection' in admission) {
+        json(response, admission.rejection, { ok: false, error: '宿主浏览器鉴权拒绝' });
+        return false;
+      }
+      resolvedPeer = admission.peer;
+    } else if (typeof connection?.authorizeIndex === 'function') {
+      if (!connection.authorizeIndex(request, response)) return false;
+      resolvedPeer = { principal: { kind: 'owner' } };
+    } else {
+      json(response, 503, { ok: false, error: '宿主鉴权服务不可用' });
+      return false;
+    }
+  }
+  if (resolvedPeer?.signal?.aborted) {
+    json(response, 401, { ok: false, error: '浏览器会话已过期' });
     return false;
   }
-  if (!connection.authorizeIndex(request, response)) return false;
+  if (resolvedPeer?.principal?.kind !== undefined && resolvedPeer.principal.kind !== 'owner') {
+    json(response, 403, { ok: false, error: '需要 owner 权限' });
+    return false;
+  }
   const headers = request.headers ?? {};
   const origin = typeof headers.origin === 'string' ? headers.origin : undefined;
   const host = typeof headers.host === 'string' ? headers.host : undefined;
@@ -106,18 +158,26 @@ function authorize(loader: HostAPI, request: RequestLike, response: ResponseLike
 
 /**
  * 注册诊断路由。
- * @param ctx - Cordis 上下文（用于生命周期回收）。
- * @param loader - dsh-loader 宿主 API。
+ * @param ctx - Cordis 上下文（用于服务读取与生命周期回收）。
  * @param options - 状态与刷新回调。
  * @returns 清理函数。
  */
 export function registerDiagnostics(
-  ctx: { effect(fn: () => void | (() => void), label?: string): void },
-  loader: HostAPI,
+  ctx: DiagnosticsContext,
   options: DiagnosticsOptions,
 ): () => void {
-  const dispose = loader.web.register(ROUTE_PREFIX, (async (request: RequestLike, response: ResponseLike) => {
-    if (!authorize(loader, request, response)) return;
+  const webServer = ctx.get?.('webServer') as WebServerService | undefined;
+  if (typeof webServer?.register !== 'function') {
+    throw new Error('宿主缺少 webServer 服务');
+  }
+  const dispose = webServer.register({
+    kind: 'prefix',
+    path: ROUTE_PREFIX,
+    auth: 'required',
+    handler: (async (request: IncomingMessage, response: ServerResponse, peer?: BrowserPeerLike) => {
+      const req = request as unknown as RequestLike;
+      const res = response as unknown as ResponseLike;
+      if (!authorize(ctx, req, res, peer)) return;
     const method = (request.method ?? 'GET').toUpperCase();
     let pathname: string;
     try {
@@ -241,7 +301,8 @@ export function registerDiagnostics(
     } catch (error) {
       json(response, 400, { ok: false, error: error instanceof Error ? error.message : String(error) });
     }
-  }) as unknown as (...args: unknown[]) => unknown);
+  }) as WebServerService['register'] extends (r: infer R) => unknown ? R extends { handler: infer H } ? H : never : never,
+  });
   let released = false;
   const release = (): void => {
     if (released) return;

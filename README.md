@@ -26,7 +26,7 @@ dsh plugin add @dsh-plugin/dsh-prompt-router
 | 任务上下文 | 注入绑定任务的标题、描述、标签与最近 5 条状态历史（运行时上下文快照） |
 | 运行时探测 | 每次拼装读取当前模型名、可用工具清单、绑定任务与激活模式名 |
 | 诊断接口 | `/_dsh/prompt-router/*` 提供状态核对、规则查看、模式绑定与任务写入 |
-| 设置页 | 由 dsh-loader config-api 渲染，保存后立即生效并重建拼装 |
+| 设置页 | 由 `@dsh-plugin/dsh-config-api` 渲染，保存后立即生效并重建拼装 |
 
 ## 路由规则
 

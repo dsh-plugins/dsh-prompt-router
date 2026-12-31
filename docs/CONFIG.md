@@ -1,6 +1,6 @@
 # 配置与路径推导
 
-本页说明 dsh-prompt-router 的配置文件位置、路径推导规则与每个字段的含义。设置页由 dsh-loader 的 config-api 渲染，保存即写入 `<profile>/config/dsh-prompt-router/config.json`，无需重启宿主。
+本页说明 dsh-prompt-router 的配置文件位置、路径推导规则与每个字段的含义。设置页由 `@dsh-plugin/dsh-config-api` 渲染，保存即写入 `<profile>/config/dsh-prompt-router/config.json`，无需重启宿主。
 
 ## 配置文件位置
 

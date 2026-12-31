@@ -4,5 +4,4 @@
 # 工作区根，避免父目录如有 workspace 时把插件错误地并入另一个工作区。
 packages: []
 minimumReleaseAgeExclude:
-  - '@dsh-plugin/dsh-loader@2.0.0-dev.43494735845'
   - '@dsh-plugin/dsh-config-api@0.1.1'
